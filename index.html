@@ -2807,6 +2807,44 @@ function loadData(){
 }
 
 // ---------- Export / Import ----------
+// Lets the user choose where the backup goes (Android save dialog, desktop save dialog, or share sheet)
+async function saveBackupFile(filename, text){
+  try{
+    // 1) Native Android save dialog (needs the AndroidBridge in the app's MainActivity)
+    if(window.AndroidBridge && typeof window.AndroidBridge.saveFile === 'function'){
+      window.AndroidBridge.saveFile(filename, text);
+      return;
+    }
+    const blob = new Blob([text], {type:'application/json'});
+    // 2) Browser "Save as" dialog (Chrome desktop and similar)
+    if(window.showSaveFilePicker){
+      const handle = await window.showSaveFilePicker({
+        suggestedName: filename,
+        types: [{ description: 'JSON backup', accept: {'application/json': ['.json']} }]
+      });
+      const w = await handle.createWritable();
+      await w.write(blob);
+      await w.close();
+      return;
+    }
+    // 3) Share sheet (pick Drive, Files, email, etc.)
+    const file = new File([blob], filename, {type:'application/json'});
+    if(navigator.canShare && navigator.canShare({files:[file]})){
+      await navigator.share({files:[file], title:'Money Forecast backup'});
+      return;
+    }
+    // 4) Plain download as a last resort
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function(){ URL.revokeObjectURL(url); }, 1000);
+  }catch(e){
+    if(e && (e.name==='AbortError')) return; // user cancelled the dialog
+    alert('Export failed: ' + (e.message||e));
+  }
+}
+
 function exportData(){
   try{
     const payload = {
@@ -2823,15 +2861,8 @@ function exportData(){
     const d = new Date();
     const filename = `money-map-backup-${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}.json`;
 
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {type:'application/json'});
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    const text = JSON.stringify(payload, null, 2);
+    saveBackupFile(filename, text);
   }catch(e){
     alert('Export failed: ' + (e.message||e));
   }
