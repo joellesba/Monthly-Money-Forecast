@@ -2811,8 +2811,13 @@ function loadData(){
 async function saveBackupFile(filename, text){
   try{
     // 1) Native Android save dialog (needs the AndroidBridge in the app's MainActivity)
-    if(window.AndroidBridge && typeof window.AndroidBridge.saveFile === 'function'){
+    if(window.AndroidBridge && window.AndroidBridge.saveFile){
       window.AndroidBridge.saveFile(filename, text);
+      return;
+    }
+    // older app builds expose the same feature as AndroidBackup.saveBackup(json, filename)
+    if(window.AndroidBackup && window.AndroidBackup.saveBackup){
+      window.AndroidBackup.saveBackup(text, filename);
       return;
     }
     const blob = new Blob([text], {type:'application/json'});
@@ -2833,7 +2838,11 @@ async function saveBackupFile(filename, text){
       await navigator.share({files:[file], title:'Money Forecast backup'});
       return;
     }
-    // 4) Plain download as a last resort
+    // 4) Plain download as a last resort (does nothing inside an Android WebView, so tell the user)
+    if(/; wv\)|Android.*Version\/[\d.]+ Chrome/i.test(navigator.userAgent) && !window.AndroidBridge){
+      alert('Export could not open the save screen: the app is missing its save feature. Please update the app.');
+      return;
+    }
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url; a.download = filename;
@@ -3862,9 +3871,8 @@ function computeForecast(){
   const now = new Date();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
-  // Today’s forecasted balance should equal the current balance (no retro calculation)
+  // Start from the current balance; today's own income and unpaid bills are applied in the loop below
   let balanceTracker = currentBalance;
-  dailyBalances.push({date:new Date(today), income:0, bills:0, balance:balanceTracker, notes:[]});
 
   // Pre-compute CC payment buckets: dueDateStr -> {total, breakdown[]}
   // We'll apply these as "bills" on the due date.
@@ -3899,8 +3907,8 @@ function computeForecast(){
       const date = new Date(monthStart.getFullYear(), monthStart.getMonth(), d);
       const dayDate = new Date(date.getFullYear(), date.getMonth(), date.getDate());
 
-      // Only forecast future days (strictly after today). Skip past days entirely.
-      if(dayDate <= today) continue;
+      // Forecast today and future days. Skip past days entirely.
+      if(dayDate < today) continue;
 
       let dayIncome = 0;
       let dayBills = 0;
